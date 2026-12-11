@@ -90,4 +90,5 @@ async def _async_reload_on_options(
 async def async_unload_entry(hass: HomeAssistant, entry: PeblarConfigEntry) -> bool:
     """Tear down."""
     entry.runtime_data.stop_heartbeat()
+    entry.runtime_data.clear_issues()
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)

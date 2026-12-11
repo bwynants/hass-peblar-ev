@@ -59,9 +59,12 @@
           "heartbeat_seconds": "How often the watchdog is fed while charging. Must be shorter than the alive timeout.",
           "alive_timeout_seconds": "How long the charger waits before falling back. 0 disarms the watchdog.",
           "fallback_current_a": "What the charger falls back to when the watchdog expires. 0 is a safe stop.",
-          "pause_limit_per_10min": "Pausing more often than this logs a relay-wear warning; the pause still happens."
+          "pause_limit_per_10min": "Pausing more often than this logs a relay-wear warning and raises a repair issue; the pause still happens."
         }
       }
+    },
+    "error": {
+      "heartbeat_too_slow": "The heartbeat must be shorter than the alive timeout, or the charger falls back between heartbeats. Set the alive timeout to 0 to leave the watchdog unarmed."
     }
   },
   "selector": {
@@ -156,6 +159,48 @@
       "watchdog": {
         "name": "Watchdog"
       }
+    }
+  },
+  "issues": {
+    "modbus_down": {
+      "title": "{name}: charger not answering over Modbus",
+      "description": "Home Assistant has had no Modbus reply from the Peblar charger at {host} for more than {grace} minutes. Charging control and the charger's watchdog are not being updated.\n\nCheck that the charger is powered and reachable on the network, and that Modbus TCP is still enabled in its web interface. This issue clears itself on the next successful poll, after which the watchdog and current limit are re-asserted."
+    },
+    "watchdog_no_timeout": {
+      "title": "{name}: watchdog switched on but not armed",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Arm the watchdog",
+            "description": "The Watchdog switch is on, but the alive timeout option is 0, which disarms the charger's watchdog. If Home Assistant stops talking to the charger, it keeps charging at the last current.\n\nSubmit to set the alive timeout to {timeout} s and the heartbeat to {heartbeat} s. The integration reloads with the new options."
+          }
+        },
+        "abort": {
+          "entry_removed": "The charger's config entry no longer exists."
+        }
+      }
+    },
+    "heartbeat_too_slow": {
+      "title": "{name}: heartbeat slower than the watchdog timeout",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Speed up the heartbeat",
+            "description": "The watchdog is armed, but the heartbeat is not faster than the alive timeout, so the charger falls back to the fallback current between heartbeats while charging.\n\nSubmit to set the heartbeat to {heartbeat} s and the alive timeout to {timeout} s. The integration reloads with the new options."
+          }
+        },
+        "abort": {
+          "entry_removed": "The charger's config entry no longer exists."
+        }
+      }
+    },
+    "watchdog_mismatch": {
+      "title": "{name}: charger's watchdog keeps being changed",
+      "description": "The Peblar charger at {host} reports an alive timeout of {actual} s, but Home Assistant expects {expected} s. Something other than Home Assistant changed it, such as the charger's web interface or another Modbus client, or the charger rejected the write.\n\nHome Assistant re-applies its own setting. This issue clears once the charger matches it again. If it keeps coming back, find what else is writing to the charger's watchdog registers."
+    },
+    "relay_protection": {
+      "title": "{name}: charging paused too often",
+      "description": "Charging was paused more than {limit} times in 10 minutes. Every pause opens the charger's relay, so frequent pausing wears it out. The pauses were still carried out.\n\nCheck the automations that switch the Charge enable switch or set the current to 0, and add hysteresis or a minimum on/off time. This issue clears once the 10-minute window has fewer pauses."
     }
   }
 }

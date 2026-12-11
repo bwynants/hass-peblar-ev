@@ -12,6 +12,9 @@ single place that issues writes, so nothing races:
     reloads the entry)
   * sync-off: drop charge-enable if the charger stops externally
   * link health, for the connectivity sensor
+  * repair issues for whatever needs the user: a sustained outage, a
+    watchdog the charger will not keep, options that defeat the watchdog,
+    and the relay-protection guard tripping
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ from datetime import datetime
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -31,6 +35,7 @@ from .const import (
     CONF_ALIVE_TIMEOUT,
     CONF_FALLBACK_CURRENT,
     CONF_HEARTBEAT,
+    CONF_HOST,
     CONF_MAX_CURRENT,
     CONF_PAUSE_LIMIT,
     DEFAULT_ALIVE_TIMEOUT,
@@ -40,10 +45,16 @@ from .const import (
     DEFAULT_MIN_CURRENT,
     DEFAULT_PAUSE_LIMIT,
     DOMAIN,
+    ISSUE_HEARTBEAT_TOO_SLOW,
+    ISSUE_MODBUS_DOWN,
+    ISSUE_RELAY_PROTECTION,
+    ISSUE_WATCHDOG_MISMATCH,
+    ISSUE_WATCHDOG_NO_TIMEOUT,
     LINK_DOWN_GRACE,
     PAUSE_WINDOW,
     SYNC_OFF_DEBOUNCE,
     UPDATE_INTERVAL,
+    WATCHDOG_MISMATCH_POLLS,
     WRITE_DEBOUNCE_SECONDS,
 )
 from .peblar_modbus import PeblarData, PeblarModbusDevice, PeblarModbusError
@@ -92,6 +103,13 @@ class PeblarCoordinator(DataUpdateCoordinator[PeblarData]):
         # nothing to report. That is exactly how a 13-hour outage on
         # 2026-10-29 went unannounced.
         self._link_down_cancel = None
+        # Repair issues currently raised by this entry, by translation key.
+        self._issues: set[str] = set()
+        # Set once the platforms have restored the policy flags; before that
+        # the charger legitimately disagrees with our defaults.
+        self._policy_ready = False
+        # Consecutive polls on which the charger's watchdog disagreed with ours.
+        self._watchdog_mismatch_polls = 0
 
     # -- tunables -----------------------------------------------------------
     @property
@@ -145,6 +163,7 @@ class PeblarCoordinator(DataUpdateCoordinator[PeblarData]):
             raise UpdateFailed(str(err)) from err
         self._last_success = dt_util.utcnow()
         self._cancel_link_down_timer()
+        self._set_issue(ISSUE_MODBUS_DOWN, False)
         if self._reassert_pending:
             self._reassert_pending = False
             # Not eager: let the coordinator publish this poll first, so
@@ -153,6 +172,8 @@ class PeblarCoordinator(DataUpdateCoordinator[PeblarData]):
                 self.async_reassert_policy(), eager_start=False
             )
         self._check_sync_off(data)
+        self._check_watchdog(data)
+        self._check_relay_protection()
         return data
 
     def _arm_link_down_timer(self) -> None:
@@ -187,8 +208,128 @@ class PeblarCoordinator(DataUpdateCoordinator[PeblarData]):
             "Peblar: no Modbus reply from the charger for %s - reporting the link down",
             LINK_DOWN_GRACE,
         )
+        self._set_issue(ISSUE_MODBUS_DOWN, True, severity=ir.IssueSeverity.ERROR)
         # Re-evaluates PeblarLinkProblem.is_on -> on.
         self.async_update_listeners()
+
+    # -- repair issues -----------------------------------------------------
+    def _issue_id(self, key: str) -> str:
+        return f"{key}_{self.config_entry.entry_id}"
+
+    @callback
+    def _set_issue(
+        self,
+        key: str,
+        active: bool,
+        *,
+        severity: ir.IssueSeverity = ir.IssueSeverity.WARNING,
+        fixable: bool = False,
+        **placeholders: str,
+    ) -> None:
+        """Raise or withdraw one of this entry's repair issues.
+
+        Not persistent: every issue describes live state that is re-evaluated
+        after a restart, so a restart starts clean.
+        """
+        if not active:
+            if key in self._issues:
+                self._issues.discard(key)
+                ir.async_delete_issue(self.hass, DOMAIN, self._issue_id(key))
+            return
+        if key in self._issues:
+            return
+        self._issues.add(key)
+        entry = self.config_entry
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            self._issue_id(key),
+            is_fixable=fixable,
+            is_persistent=False,
+            severity=severity,
+            translation_key=key,
+            translation_placeholders={
+                "name": entry.title,
+                "host": str(entry.data.get(CONF_HOST, "?")),
+                "grace": str(int(LINK_DOWN_GRACE.total_seconds() // 60)),
+                **placeholders,
+            },
+            data={"entry_id": entry.entry_id},
+        )
+
+    @callback
+    def clear_issues(self) -> None:
+        """Withdraw every issue this entry raised (on unload)."""
+        for key in list(self._issues):
+            self._set_issue(key, False)
+
+    @callback
+    def _check_options(self) -> None:
+        """Flag tunables that quietly defeat the watchdog.
+
+        Only relevant while the watchdog switch is on: with it off, neither
+        the heartbeat nor the timeout is used.
+        """
+        armed = self.watchdog
+        timeout = self.alive_timeout_seconds
+        self._set_issue(
+            ISSUE_WATCHDOG_NO_TIMEOUT,
+            armed and timeout <= 0,
+            fixable=True,
+        )
+        self._set_issue(
+            ISSUE_HEARTBEAT_TOO_SLOW,
+            armed and 0 < timeout <= self.heartbeat_seconds,
+            fixable=True,
+            heartbeat=str(self.heartbeat_seconds),
+            timeout=str(timeout),
+        )
+
+    def _check_watchdog(self, data: PeblarData) -> None:
+        """Notice the charger's watchdog drifting away from ours.
+
+        Something other than Home Assistant (the charger's web interface,
+        another Modbus client, a rejected write) has changed it. Home
+        Assistant is boss, so the policy is re-applied, and an issue says
+        that something keeps overriding it.
+        """
+        if not self._policy_ready or data.alive_timeout is None:
+            return
+        expected = self.alive_timeout_seconds if self.watchdog else 0
+        matches = data.alive_timeout == expected
+        if matches and expected and data.fallback_current is not None:
+            matches = abs(data.fallback_current - self.fallback_current_a) < 0.5
+        if matches:
+            self._watchdog_mismatch_polls = 0
+            self._set_issue(ISSUE_WATCHDOG_MISMATCH, False)
+            return
+        self._watchdog_mismatch_polls += 1
+        if self._watchdog_mismatch_polls < WATCHDOG_MISMATCH_POLLS:
+            return
+        self._watchdog_mismatch_polls = 0
+        if ISSUE_WATCHDOG_MISMATCH not in self._issues:
+            _LOGGER.warning(
+                "Peblar: the charger's watchdog (timeout %s s, fallback %s A) "
+                "does not match Home Assistant's - re-applying it",
+                data.alive_timeout,
+                data.fallback_current,
+            )
+        self._set_issue(
+            ISSUE_WATCHDOG_MISMATCH,
+            True,
+            severity=ir.IssueSeverity.ERROR,
+            actual=str(data.alive_timeout),
+            expected=str(expected),
+        )
+        self.hass.async_create_task(self.async_apply_watchdog(), eager_start=False)
+
+    @callback
+    def _check_relay_protection(self) -> None:
+        """Withdraw the relay-protection issue once the window has cooled."""
+        if ISSUE_RELAY_PROTECTION in self._issues:
+            self._prune_pauses()
+            if len(self._pause_times) <= self.pause_limit:
+                self._set_issue(ISSUE_RELAY_PROTECTION, False)
 
     # -- reconnect ----------------------------------------------------------
     @callback
@@ -247,6 +388,9 @@ class PeblarCoordinator(DataUpdateCoordinator[PeblarData]):
                 "writing anyway",
                 self.pause_limit,
             )
+            self._set_issue(
+                ISSUE_RELAY_PROTECTION, True, limit=str(self.pause_limit)
+            )
         async with self._write_lock:
             try:
                 await self.device.async_set_charge_current(amps)
@@ -255,15 +399,19 @@ class PeblarCoordinator(DataUpdateCoordinator[PeblarData]):
 
     def _allow_pause(self) -> bool:
         """Track pause (0 A) writes in a rolling 10-minute window."""
+        self._prune_pauses()
+        self._pause_times.append(dt_util.utcnow())
+        return len(self._pause_times) <= self.pause_limit
+
+    def _prune_pauses(self) -> None:
         now = dt_util.utcnow()
         while self._pause_times and now - self._pause_times[0] > PAUSE_WINDOW:
             self._pause_times.popleft()
-        self._pause_times.append(now)
-        return len(self._pause_times) <= self.pause_limit
 
     # -- watchdog -----------------------------------------------------------
     async def async_apply_watchdog(self) -> None:
         """Force the charger's watchdog registers to match our flag."""
+        self._check_options()
         async with self._write_lock:
             try:
                 if self.watchdog:
@@ -280,7 +428,13 @@ class PeblarCoordinator(DataUpdateCoordinator[PeblarData]):
 
     # -- heartbeat ----------------------------------------------------------
     def start_heartbeat(self) -> None:
-        """Start feeding the charger's watchdog."""
+        """Start feeding the charger's watchdog.
+
+        Called once the platforms have restored the policy flags, so from here
+        on a charger that disagrees with them is worth reporting.
+        """
+        self._policy_ready = True
+        self._check_options()
         self._schedule_heartbeat()
 
     def _schedule_heartbeat(self) -> None:
@@ -305,6 +459,7 @@ class PeblarCoordinator(DataUpdateCoordinator[PeblarData]):
             self._debounce_cancel()
             self._debounce_cancel = None
         self._cancel_link_down_timer()
+        self._policy_ready = False
 
     # -- sync-off -----------------------------------------------------------
     def _check_sync_off(self, data: PeblarData) -> None:

@@ -220,9 +220,29 @@ class PeblarEvOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Show and store the tunables."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            if (error := options_error(user_input)) is None:
+                return self.async_create_entry(data=user_input)
+            errors[CONF_HEARTBEAT] = error
         return self.async_show_form(
             step_id="init",
-            data_schema=_options_schema(dict(self.config_entry.options)),
+            data_schema=self.add_suggested_values_to_schema(
+                _options_schema(dict(self.config_entry.options)), user_input or {}
+            ),
+            errors=errors,
         )
+
+
+def options_error(options: dict[str, Any]) -> str | None:
+    """Reject a heartbeat that cannot keep an armed watchdog fed.
+
+    An alive timeout of 0 is allowed here: it is a valid way to leave the
+    watchdog off, and only a problem when the watchdog switch is on, which the
+    coordinator reports as a repair issue.
+    """
+    timeout = int(options.get(CONF_ALIVE_TIMEOUT, DEFAULT_ALIVE_TIMEOUT))
+    heartbeat = int(options.get(CONF_HEARTBEAT, DEFAULT_HEARTBEAT))
+    if 0 < timeout <= heartbeat:
+        return "heartbeat_too_slow"
+    return None
