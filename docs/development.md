@@ -47,3 +47,12 @@ custom_components/peblar_ev/
 |---|---|
 | Hassfest | Home Assistant's validator for the manifest, translations and repairs |
 | HACS validation | The repository layout that HACS and the Marketplace expect |
+
+## Releasing
+
+`.github/workflows/release.yml` publishes a release. It is started by hand:
+
+1. Bump `version` in `custom_components/peblar_ev/manifest.json` and push it to `main`.
+2. On GitHub, open **Actions → Release → Run workflow**, keep the branch on `main`, and run it. Tick *Mark as a pre-release* for a test version.
+
+The workflow refuses to run from another branch or for a version that is already tagged. It runs the same hassfest and HACS checks first, then tags the commit `v<version>` and publishes a GitHub release with notes generated from the commits since the previous release. HACS and the Marketplace offer the new version from that release.
