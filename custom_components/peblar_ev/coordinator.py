@@ -154,13 +154,30 @@ class PeblarCoordinator(DataUpdateCoordinator[PeblarData]):
         return dt_util.utcnow() - self._last_success >= LINK_DOWN_GRACE
 
     # -- polling ------------------------------------------------------------
+    async def _async_refresh(self, log_failures: bool = True, *args, **kwargs) -> None:
+        """Refresh without DataUpdateCoordinator's own failure log.
+
+        The base class logs "Error fetching ... data" at the FIRST failed
+        poll, so every short flap landed in the log. The outage is logged by
+        `_link_down_tick` instead, once it has lasted LINK_DOWN_GRACE, and
+        `_async_update_data` logs the recovery. Unexpected exceptions are
+        still logged by the base class.
+        """
+        await super()._async_refresh(False, *args, **kwargs)
+
     async def _async_update_data(self) -> PeblarData:
         """Read the charger."""
         try:
             data = await self.device.async_update()
         except PeblarModbusError as err:
+            _LOGGER.debug("Peblar: poll failed: %s", err)
             self._arm_link_down_timer()
             raise UpdateFailed(str(err)) from err
+        if ISSUE_MODBUS_DOWN in self._issues and self._last_success is not None:
+            _LOGGER.warning(
+                "Peblar: Modbus link back after %d min",
+                (dt_util.utcnow() - self._last_success).total_seconds() // 60,
+            )
         self._last_success = dt_util.utcnow()
         self._cancel_link_down_timer()
         self._set_issue(ISSUE_MODBUS_DOWN, False)
@@ -395,7 +412,7 @@ class PeblarCoordinator(DataUpdateCoordinator[PeblarData]):
             try:
                 await self.device.async_set_charge_current(amps)
             except PeblarModbusError as err:
-                _LOGGER.error("Peblar: writing the current limit failed: %s", err)
+                self._log_write_failure("writing the current limit", err)
 
     def _allow_pause(self) -> bool:
         """Track pause (0 A) writes in a rolling 10-minute window."""
@@ -424,7 +441,19 @@ class PeblarCoordinator(DataUpdateCoordinator[PeblarData]):
                 else:
                     await self.device.async_set_alive_timeout(0)
             except PeblarModbusError as err:
-                _LOGGER.error("Peblar: applying the watchdog failed: %s", err)
+                self._log_write_failure("applying the watchdog", err)
+
+    def _log_write_failure(self, what: str, err: PeblarModbusError) -> None:
+        """Log a failed write as an error only while polling succeeds.
+
+        While the polls fail too, the write failed because the link is down:
+        that is reported once by the link-down warning, not every few seconds
+        by each write (EMS writes the current every cycle).
+        """
+        if self.last_update_success:
+            _LOGGER.error("Peblar: %s failed: %s", what, err)
+        else:
+            _LOGGER.debug("Peblar: %s failed (link down): %s", what, err)
 
     # -- heartbeat ----------------------------------------------------------
     def start_heartbeat(self) -> None:

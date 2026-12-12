@@ -13,7 +13,7 @@ One issue of each kind per charger. None are kept across a restart: each describ
 
 | Issue | Raised when | Cleared |
 |---|---|---|
-| Charger not answering over Modbus | No poll has succeeded for 2 minutes. See [Connection](connection.md#link-health). | On the next successful poll. |
+| Charger not answering over Modbus | No poll has succeeded for 5 minutes. See [Connection](connection.md#link-health). | On the next successful poll. |
 | Watchdog switched on but not armed | The *Watchdog* switch is on but the alive timeout option is 0, which disarms it. | **Fixable**: sets the alive timeout to 60 s. |
 | Heartbeat slower than the watchdog timeout | The *Watchdog* switch is on and the heartbeat is not shorter than the alive timeout, so the charger falls back between heartbeats while charging. | **Fixable**: sets the heartbeat to at most half the timeout (minimum 5 s). The options form refuses this combination, so it only arises from older options. |
 | Charger's watchdog keeps being changed | For 3 polls in a row the charger reports a different alive timeout or fallback current than Home Assistant set (its web interface, another Modbus client, a rejected write). The setting is re-applied. | Once the charger matches again. |

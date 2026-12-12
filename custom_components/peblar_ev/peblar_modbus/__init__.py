@@ -18,7 +18,7 @@ from .exceptions import (
 from .model import PeblarData
 from .validators import CHARGE_CURRENT_MAX, CHARGE_CURRENT_MIN
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "CHARGE_CURRENT_MAX",

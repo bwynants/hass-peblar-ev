@@ -4,7 +4,7 @@
 
 - **The core Modbus integration owns the connection.** This integration asks it for a unit on the charger; any other integration describing the same charger shares the same socket.
 - **The connection reconnects on its own.** A dropped link does not reload the entry; the watchdog and current limit are re-applied after the next successful poll.
-- **A sustained outage is reported** after 2 minutes, by `binary_sensor.peblar_modbus_down` and a repair issue.
+- **A sustained outage is reported** after 5 minutes, by `binary_sensor.peblar_modbus_down`, a repair issue and one warning in the log. Shorter dropouts are in the debug log only.
 - **The charger is polled every 10 seconds.**
 
 ## Who owns the connection
@@ -23,12 +23,14 @@ A dropped link does **not** reload the entry: that would churn a connection othe
 
 ## Link health
 
-A short flap heals itself and should not raise an alarm, so an outage is reported only once no poll has succeeded for 2 minutes. Then:
+A short flap heals itself and should not raise an alarm, so an outage is reported only once no poll has succeeded for 5 minutes. Then:
 
 - `binary_sensor.peblar_modbus_down` turns on (it stays available while every other entity goes unavailable);
 - a warning is logged;
 - the *charger not answering over Modbus* repair issue is raised.
 
-All three clear on the next successful poll.
+All three clear on the next successful poll, which logs one more warning that the link is back.
+
+Before the grace period ends nothing reaches the log above debug level: the update coordinator's own "Error fetching" line is suppressed, and a write that fails while the polls are failing too is logged at debug level. A write that fails while polling works is still an error.
 
 Home Assistant's update coordinator notifies its listeners only on the first failed poll, so the sensor would never see the grace period run out on its own. The coordinator therefore arms a one-shot timer on the first failure that fires when the grace period ends, and cancels it on the next successful poll.

@@ -40,10 +40,10 @@ SYNC_OFF_DEBOUNCE = timedelta(seconds=5)  # actual==0 must persist this long
 WRITE_DEBOUNCE_SECONDS = 2.0
 PAUSE_WINDOW = timedelta(minutes=10)  # rolling window for the relay-protection guard
 
-# How long the link must stay down before the connectivity sensor reports a
-# problem. Mirrors the 2-minute delay_on of the YAML setup this replaces: a
-# short flap self-heals and should not raise an alarm.
-LINK_DOWN_GRACE = timedelta(minutes=2)
+# How long the link must stay down before it is reported: by the connectivity
+# sensor, the repair issue and the log, all at the same moment. A short flap
+# self-heals and should neither raise an alarm nor write to the log.
+LINK_DOWN_GRACE = timedelta(minutes=5)
 
 # Repair issues (translation keys; the issue id appends the entry id).
 # Raised alongside the connectivity sensor once the grace period has passed.

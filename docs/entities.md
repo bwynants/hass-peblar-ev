@@ -35,6 +35,6 @@ All three restore their state after a restart and push it back into the coordina
 |---|---|
 | `sensor.peblar_watchdog_alive_timeout` / `_watchdog_fallback_current` | The watchdog registers as the charger reports them. |
 | `sensor.peblar_wlan_signal` | Wi-Fi signal strength. Disabled by default. |
-| `binary_sensor.peblar_modbus_down` | On once no poll has succeeded for 2 minutes. Stays available during an outage. Mirrored by a repair issue; see [Diagnostics and repairs](diagnostics-and-repairs.md). |
+| `binary_sensor.peblar_modbus_down` | On once no poll has succeeded for 5 minutes. Stays available during an outage. Mirrored by a repair issue; see [Diagnostics and repairs](diagnostics-and-repairs.md). |
 
 All other entities go unavailable while the charger does not answer.
