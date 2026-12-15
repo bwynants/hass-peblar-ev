@@ -1,6 +1,9 @@
 {
   "domain": "peblar_ev",
   "name": "Peblar EV (Modbus)",
+  "categories": [
+    "energy.ev_charging"
+  ],
   "codeowners": [
     "@bwynants"
   ],
