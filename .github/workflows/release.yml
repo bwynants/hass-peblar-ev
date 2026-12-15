@@ -1,11 +1,17 @@
 name: Release
 
-# Started by hand: Actions -> Release -> Run workflow, on main. Tags the
-# commit with the version in manifest.json and publishes a GitHub release with
-# notes generated from the commits since the previous release. Bump the
-# version in manifest.json first; a version that is already tagged is refused.
+# Two ways to release, both after bumping the version in manifest.json:
+# - push a tag `vX.Y.Z` that matches that version (a suffix such as `b1` or
+#   `rc2` makes it a pre-release), or
+# - by hand: Actions -> Release -> Run workflow, on main. That tags the commit
+#   with the manifest version; a version that is already tagged is refused.
+# Either way a GitHub release is published with notes generated from the
+# commits since the previous release.
 
 on:
+  push:
+    tags:
+      - "v*.*.*"
   workflow_dispatch:
     inputs:
       prerelease:
@@ -28,7 +34,7 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
     steps:
       - name: Only from main
-        if: github.ref != 'refs/heads/main'
+        if: github.ref_type != 'tag' && github.ref != 'refs/heads/main'
         run: |
           echo "::error::Run the release from main, not ${GITHUB_REF}."
           exit 1
@@ -44,7 +50,12 @@ jobs:
             exit 1
           fi
           tag="v${version}"
-          if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            if [[ "$GITHUB_REF_NAME" != "$tag" ]]; then
+              echo "::error::Tag ${GITHUB_REF_NAME} does not match the manifest version ${version}."
+              exit 1
+            fi
+          elif git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
             echo "::error::${tag} is already tagged. Bump the version in manifest.json first."
             exit 1
           fi
@@ -69,8 +80,15 @@ jobs:
           TAG: ${{ needs.version.outputs.tag }}
           PRERELEASE: ${{ inputs.prerelease }}
         run: |
-          args=(--repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --generate-notes)
-          if [[ "$PRERELEASE" == "true" ]]; then
+          args=(--repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes)
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            # The tag is already there: release it, do not create another.
+            args+=(--verify-tag)
+          else
+            args+=(--target "$GITHUB_SHA")
+          fi
+          # A pre-release: asked for by hand, or a version like 0.6.0b1 / 0.6.0rc2.
+          if [[ "$PRERELEASE" == "true" || "$TAG" =~ (a|b|rc)[0-9]+$ ]]; then
             args+=(--prerelease)
           else
             args+=(--latest)

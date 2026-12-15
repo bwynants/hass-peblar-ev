@@ -50,9 +50,9 @@ custom_components/peblar_ev/
 
 ## Releasing
 
-`.github/workflows/release.yml` publishes a release. It is started by hand:
+`.github/workflows/release.yml` publishes a release. Start it by hand as below, or push a tag `v<version>` that matches the version in `manifest.json` (a suffix such as `b1` or `rc2` makes it a pre-release). By hand:
 
 1. Bump `version` in `custom_components/peblar_ev/manifest.json` and push it to `main`.
 2. On GitHub, open **Actions → Release → Run workflow**, keep the branch on `main`, and run it. Tick *Mark as a pre-release* for a test version.
 
-The workflow refuses to run from another branch or for a version that is already tagged. It runs the same hassfest and HACS checks first, then tags the commit `v<version>` and publishes a GitHub release with notes generated from the commits since the previous release. HACS and the Marketplace offer the new version from that release.
+Started by hand, the workflow refuses to run from another branch or for a version that is already tagged; started by a tag, it refuses a tag that does not match the manifest. It runs the same hassfest and HACS checks first, then tags the commit `v<version>` and publishes a GitHub release with notes generated from the commits since the previous release. HACS and the Marketplace offer the new version from that release.
