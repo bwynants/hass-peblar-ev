@@ -5,7 +5,8 @@ single place that issues writes, so nothing races:
 
   * effective current-limit write (requested folded with charge-enable), with a
     debounce and the relay-protection pause guard
-  * watchdog arm/disarm (AliveTimeout / FallbackCurrent)
+  * watchdog arm/disarm (AliveTimeout / FallbackCurrent): armed only while
+    the switch is on AND a current is commanded, disarmed for a pause
   * heartbeat feeding the watchdog while charging
   * Home-Assistant-is-boss assert of the watchdog on setup and reconnect
     (re-asserted in place: the Modbus connection is shared, so a drop never
@@ -110,6 +111,10 @@ class PeblarCoordinator(DataUpdateCoordinator[PeblarData]):
         self._policy_ready = False
         # Consecutive polls on which the charger's watchdog disagreed with ours.
         self._watchdog_mismatch_polls = 0
+        # Whether the charger's watchdog was last written armed (True) or
+        # disarmed (False); None while unknown (nothing written yet, or the
+        # last write failed), which makes the next current write set it.
+        self._watchdog_applied: bool | None = None
 
     # -- tunables -----------------------------------------------------------
     @property
@@ -312,7 +317,7 @@ class PeblarCoordinator(DataUpdateCoordinator[PeblarData]):
         """
         if not self._policy_ready or data.alive_timeout is None:
             return
-        expected = self.alive_timeout_seconds if self.watchdog else 0
+        expected = self.alive_timeout_seconds if self._watchdog_wanted() else 0
         matches = data.alive_timeout == expected
         if matches and expected and data.fallback_current is not None:
             matches = abs(data.fallback_current - self.fallback_current_a) < 0.5
@@ -408,9 +413,18 @@ class PeblarCoordinator(DataUpdateCoordinator[PeblarData]):
             self._set_issue(
                 ISSUE_RELAY_PROTECTION, True, limit=str(self.pause_limit)
             )
+        armed = self._watchdog_wanted()
         async with self._write_lock:
             try:
+                # The watchdog follows the current: armed before a current
+                # goes out, so a charge is never unguarded; disarmed after
+                # the 0 A of a pause, so the pause cannot time out to a
+                # fallback current that is above 0.
+                if armed and self._watchdog_applied is not True:
+                    await self._write_watchdog(True)
                 await self.device.async_set_charge_current(amps)
+                if not armed and self._watchdog_applied is not False:
+                    await self._write_watchdog(False)
             except PeblarModbusError as err:
                 self._log_write_failure("writing the current limit", err)
 
@@ -426,20 +440,40 @@ class PeblarCoordinator(DataUpdateCoordinator[PeblarData]):
             self._pause_times.popleft()
 
     # -- watchdog -----------------------------------------------------------
+    def _watchdog_wanted(self) -> bool:
+        """Whether the charger's watchdog should be armed right now.
+
+        Only while the switch is on AND a current is commanded. A paused
+        charger is already in its safe state and has nothing to fall back
+        from; left armed, the pause would time out to the fallback current,
+        which the charger applies even when it is higher than the 0 A it
+        was told (so a fallback above 0 would restart the charge).
+        """
+        return self.watchdog and self._effective_current() > 0
+
+    async def _write_watchdog(self, armed: bool) -> None:
+        """Write the watchdog registers. The caller holds the write lock."""
+        # Unknown until every register is written: a failure half-way leaves
+        # the next current write to try again.
+        self._watchdog_applied = None
+        if armed:
+            # The fallback first, so the timer never runs against a stale one.
+            await self.device.async_set_fallback_current(self.fallback_current_a)
+            await self.device.async_set_alive_timeout(self.alive_timeout_seconds)
+        else:
+            await self.device.async_set_alive_timeout(0)
+        self._watchdog_applied = armed
+
     async def async_apply_watchdog(self) -> None:
-        """Force the charger's watchdog registers to match our flag."""
+        """Force the charger's watchdog registers to what they should be.
+
+        Unlike the current write, which only writes them on a change, this
+        always writes: it is what puts back a watchdog the charger lost.
+        """
         self._check_options()
         async with self._write_lock:
             try:
-                if self.watchdog:
-                    await self.device.async_set_alive_timeout(
-                        self.alive_timeout_seconds
-                    )
-                    await self.device.async_set_fallback_current(
-                        self.fallback_current_a
-                    )
-                else:
-                    await self.device.async_set_alive_timeout(0)
+                await self._write_watchdog(self._watchdog_wanted())
             except PeblarModbusError as err:
                 self._log_write_failure("applying the watchdog", err)
 
@@ -472,10 +506,9 @@ class PeblarCoordinator(DataUpdateCoordinator[PeblarData]):
         )
 
     async def _heartbeat_tick(self, _now) -> None:
-        # Only feed the watchdog while armed AND actually charging, so a pause
-        # is allowed to time out to the safe fallback instead of being held
-        # open by a stream of 0 A writes.
-        if self.watchdog and self._effective_current() > 0:
+        # Only while the watchdog is armed, which is while a current is
+        # commanded: for a pause it is disarmed and needs no feeding.
+        if self._watchdog_wanted():
             await self.async_write_effective()
         self._schedule_heartbeat()
 

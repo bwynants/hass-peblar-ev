@@ -33,7 +33,7 @@ All three restore their state after a restart and push it back into the coordina
 
 | Entity | Purpose |
 |---|---|
-| `sensor.peblar_watchdog_alive_timeout` / `_watchdog_fallback_current` | The watchdog registers as the charger reports them. |
+| `sensor.peblar_watchdog_alive_timeout` / `_watchdog_fallback_current` | The watchdog registers as the charger reports them. The alive timeout reads 0 while charging is paused, also with *Watchdog* on: a pause disarms it. |
 | `sensor.peblar_wlan_signal` | Wi-Fi signal strength. Disabled by default. |
 | `binary_sensor.peblar_modbus_down` | On once no poll has succeeded for 5 minutes. Stays available during an outage. Mirrored by a repair issue; see [Diagnostics and repairs](diagnostics-and-repairs.md). |
 

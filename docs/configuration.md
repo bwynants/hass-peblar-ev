@@ -31,7 +31,7 @@ If the form says the device *is already in use by another integration with diffe
 | Maximum current | 32 A | 32 A for a 22 kW charger, 16 A for an 11 kW one. Requests above it are capped. |
 | Heartbeat interval | 30 s | How often the watchdog is fed while charging. Must be shorter than the alive timeout. |
 | Watchdog alive timeout | 60 s | How long the charger waits for Home Assistant before falling back. 0 disarms the watchdog. |
-| Watchdog fallback current | 0 A | What the charger falls back to when the watchdog expires. 0 is a safe stop. |
+| Watchdog fallback current | 0 A | What the charger falls back to when the watchdog expires while charging. 0 is a safe stop. A value above 0 keeps the car charging slowly when Home Assistant goes quiet; it never restarts a paused charge. |
 | Max pauses per 10 min | 3 | Relay-protection limit. Above it a warning is logged and a repair issue raised; the pause still happens. |
 
 The form refuses a heartbeat that is not shorter than the alive timeout. Older entries that have such a combination get a fixable repair issue instead; see [Diagnostics and repairs](diagnostics-and-repairs.md). How these settings work together is described in [Watchdog and safety](watchdog-and-safety.md).
