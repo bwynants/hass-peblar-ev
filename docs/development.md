@@ -18,6 +18,7 @@ custom_components/peblar_ev/
 ├── config_flow.py       set-up, reconfigure and options
 ├── repairs.py           fix flows for the two fixable repair issues
 ├── entity.py            shared entity base
+├── card.py              serves the dashboard card, www/peblar-ev-card.js
 ├── sensor.py / binary_sensor.py / number.py / switch.py
 ├── strings.json / translations/
 ├── brand/

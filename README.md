@@ -56,6 +56,7 @@ After installing, go to **Settings → Devices & Services → Add Integration** 
 |---|---|
 | [Configuration](docs/configuration.md) | The set-up fields, every option, reconfiguring the address |
 | [Entities](docs/entities.md) | Every entity the integration creates |
+| [Dashboard card](docs/dashboard-card.md) | The built-in card, its options, and what is on it |
 | [Watchdog and safety](docs/watchdog-and-safety.md) | The watchdog and heartbeat, re-asserting the charger, sync-off, relay protection |
 | [Connection](docs/connection.md) | The shared Modbus connection, reconnects, link health |
 | [Diagnostics and repairs](docs/diagnostics-and-repairs.md) | Every repair issue and its fix, the debug log |

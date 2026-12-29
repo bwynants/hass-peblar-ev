@@ -19,13 +19,18 @@ from homeassistant.exceptions import (
     ConfigEntryNotReady,
     HomeAssistantError,
 )
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
 
+from .card import async_setup_card
 from .connection import build_modbus_params
-from .const import CONF_UNIT_ID, DEFAULT_UNIT_ID
+from .const import CONF_UNIT_ID, DEFAULT_UNIT_ID, DOMAIN
 from .coordinator import PeblarCoordinator
 from .peblar_modbus import PeblarModbusDevice
 
 _LOGGER = logging.getLogger(__name__)
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
@@ -35,6 +40,12 @@ PLATFORMS: list[Platform] = [
 ]
 
 type PeblarConfigEntry = ConfigEntry[PeblarCoordinator]
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Load the dashboard card; config entries are set up separately."""
+    await async_setup_card(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: PeblarConfigEntry) -> bool:
